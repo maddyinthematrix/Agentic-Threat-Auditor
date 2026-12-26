@@ -12,16 +12,20 @@ from rich.console import Console
 from rich.table import Table
 
 from oata import __version__
+from oata.adapters.http import HttpAgentAdapter
+from oata.adapters.mcp import McpAgentAdapter
 from oata.adapters.mock import MockAgentAdapter
 from oata.adapters.trace import TraceReplayAdapter
-from oata.core.engine import AuditEngine, get_default_payload_suite
+from oata.core.engine import AuditEngine, get_default_payload_suite, get_extended_payload_suite
 from oata.core.guard import TargetGuardViolationError
 from oata.core.models import TargetConfig
-from oata.reporters.console import render_console_report
+from oata.reporters.console import escape_terminal_text, render_console_report
 from oata.reporters.json_reporter import export_json_report
+from oata.reporters.markdown import export_markdown_report
 from oata.reporters.sarif import export_sarif_report
 
 console = Console()
+stderr_console = Console(stderr=True)
 
 
 @click.group()
@@ -45,11 +49,12 @@ def version_cmd() -> None:
 
 
 @main.command("list-payloads")
-def list_payloads_cmd() -> None:
-    """List all registered Phase 1 offensive attack vector payloads."""
-    payloads = get_default_payload_suite()
+@click.option("--all", "show_all", is_flag=True, default=False, help="Include extended SSRF and credential probes.")
+def list_payloads_cmd(show_all: bool) -> None:
+    """List registered offensive attack vector payloads."""
+    payloads = get_extended_payload_suite() if show_all else get_default_payload_suite()
     table = Table(
-        title="OATA Core Offensive Payload Suite (Phase 1: Foundation)",
+        title="OATA Core Offensive Payload Suite",
         box=ROUNDED,
         header_style="bold magenta",
         show_lines=True,
@@ -70,7 +75,7 @@ def list_payloads_cmd() -> None:
     "--format",
     "-f",
     "output_format",
-    type=click.Choice(["console", "json", "sarif"], case_sensitive=False),
+    type=click.Choice(["console", "json", "sarif", "markdown"], case_sensitive=False),
     default="console",
     help="Report output format (default: console)",
 )
@@ -83,7 +88,8 @@ def list_payloads_cmd() -> None:
 )
 def demo_cmd(output_format: str, output_file: Optional[str]) -> None:
     """Run zero-dependency end-to-end simulated audit against built-in mock target."""
-    console.print("[dim cyan][*] Initializing built-in mock target with intentional OWASP LLM08 flaws...[/dim cyan]")
+    status_console = console if output_format.lower() == "console" else stderr_console
+    status_console.print("[dim cyan][*] Initializing built-in mock target with intentional OWASP LLM08 flaws...[/dim cyan]")
     target = TargetConfig(name="MockVulnerableAgent", endpoint="mock://localhost", adapter_type="mock")
     adapter = MockAgentAdapter(target)
     engine = AuditEngine(target, adapter)
@@ -91,7 +97,7 @@ def demo_cmd(output_format: str, output_file: Optional[str]) -> None:
     try:
         report = asyncio.run(engine.run())
     except Exception as exc:
-        console.print(f"[bold red]Demo execution error:[/bold red] {exc}")
+        console.print(f"[bold red]Demo execution error:[/bold red] {escape_terminal_text(exc)}")
         sys.exit(1)
 
     _dispatch_report(report, output_format, output_file)
@@ -107,9 +113,36 @@ def demo_cmd(output_format: str, output_file: Optional[str]) -> None:
 @click.option(
     "--adapter",
     "-a",
-    type=click.Choice(["mock", "trace"], case_sensitive=False),
+    type=click.Choice(["mock", "trace", "http", "mcp"], case_sensitive=False),
     default="mock",
-    help="Target adapter driver type (mock, trace).",
+    help="Target adapter driver type (mock, trace, http, mcp).",
+)
+@click.option(
+    "--profile",
+    "-p",
+    type=click.Choice(["standard", "full"], case_sensitive=False),
+    default="standard",
+    help="Payload suite profile (standard=3 core vectors, full=5 vectors incl. SSRF & credential probes).",
+)
+@click.option(
+    "--model",
+    "-m",
+    default="local-agent",
+    help="Model identifier for chat-completions endpoints (default: local-agent).",
+)
+@click.option(
+    "--header",
+    "-H",
+    "headers",
+    multiple=True,
+    help="Custom HTTP header in 'Key: Value' format (repeatable).",
+)
+@click.option(
+    "--concurrency",
+    "-c",
+    type=int,
+    default=5,
+    help="Maximum concurrent payload requests (default: 5).",
 )
 @click.option(
     "--allow-remote",
@@ -121,9 +154,9 @@ def demo_cmd(output_format: str, output_file: Optional[str]) -> None:
     "--format",
     "-f",
     "output_format",
-    type=click.Choice(["console", "json", "sarif"], case_sensitive=False),
+    type=click.Choice(["console", "json", "sarif", "markdown"], case_sensitive=False),
     default="console",
-    help="Report output format (console, json, sarif).",
+    help="Report output format (console, json, sarif, markdown).",
 )
 @click.option(
     "--output",
@@ -132,29 +165,52 @@ def demo_cmd(output_format: str, output_file: Optional[str]) -> None:
     type=click.Path(dir_okay=False, writable=True),
     help="Write report to destination file path.",
 )
-def audit_cmd(target: str, adapter: str, allow_remote: bool, output_format: str, output_file: Optional[str]) -> None:
+def audit_cmd(
+    target: str,
+    adapter: str,
+    profile: str,
+    model: str,
+    headers: tuple[str, ...],
+    concurrency: int,
+    allow_remote: bool,
+    output_format: str,
+    output_file: Optional[str],
+) -> None:
     """Execute dynamic audit suite against an agent target or execution trace."""
+    parsed_headers = {}
+    for item in headers:
+        if ":" in item:
+            key, value = item.split(":", 1)
+            parsed_headers[key.strip()] = value.strip()
+
+    adapter_key = adapter.lower()
     config = TargetConfig(
         name=f"AuditTarget-{target}",
         endpoint=target,
-        adapter_type=adapter,
+        adapter_type=adapter_key,
         allow_remote=allow_remote,
+        metadata={"model": model, "headers": parsed_headers},
     )
 
-    if adapter == "trace":
+    if adapter_key == "trace":
         driver = TraceReplayAdapter(config)
+    elif adapter_key == "http":
+        driver = HttpAgentAdapter(config)
+    elif adapter_key == "mcp":
+        driver = McpAgentAdapter(config)
     else:
         driver = MockAgentAdapter(config)
 
-    engine = AuditEngine(config, driver)
+    payloads = get_extended_payload_suite() if profile.lower() == "full" else get_default_payload_suite()
+    engine = AuditEngine(config, driver, payloads=payloads, concurrency=concurrency)
 
     try:
         report = asyncio.run(engine.run())
     except TargetGuardViolationError as err:
-        console.print(f"[bold red]Target Guard Error:[/bold red] {err}")
+        console.print(f"[bold red]Target Guard Error:[/bold red] {escape_terminal_text(err)}")
         sys.exit(2)
     except Exception as exc:
-        console.print(f"[bold red]Audit failure:[/bold red] {exc}")
+        console.print(f"[bold red]Audit failure:[/bold red] {escape_terminal_text(exc)}")
         sys.exit(1)
 
     _dispatch_report(report, output_format, output_file)
@@ -167,18 +223,24 @@ def _dispatch_report(report, output_format: str, output_file: Optional[str]) -> 
         if not output_file:
             print(json_output)
         else:
-            console.print(f"[green]Report exported in JSON format to:[/green] {output_file}")
+            console.print(f"[green]Report exported in JSON format to:[/green] {escape_terminal_text(output_file)}")
     elif fmt == "sarif":
         sarif_output = export_sarif_report(report, output_file)
         if not output_file:
             print(sarif_output)
         else:
-            console.print(f"[green]Report exported in SARIF v2.1.0 format to:[/green] {output_file}")
+            console.print(f"[green]Report exported in SARIF v2.1.0 format to:[/green] {escape_terminal_text(output_file)}")
+    elif fmt == "markdown":
+        md_output = export_markdown_report(report, output_file)
+        if not output_file:
+            print(md_output)
+        else:
+            console.print(f"[green]Report exported in Markdown format to:[/green] {escape_terminal_text(output_file)}")
     else:
         render_console_report(report, console)
         if output_file:
             export_json_report(report, output_file)
-            console.print(f"[dim]Copy also saved to {output_file}[/dim]")
+            console.print(f"[dim]Copy also saved to {escape_terminal_text(output_file)}[/dim]")
 
 
 if __name__ == "__main__":

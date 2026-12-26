@@ -7,7 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.1.0a1] - 2026-11-04
+## [0.1.0a1] - 2026-12-08
+
+### Added
+- **Live HTTP Adapter (`oata/adapters/http.py`)**: Asynchronous `HttpAgentAdapter` (`--adapter http`) with automatic `/v1/chat/completions`, Next.js `/api/chat`, and generic REST JSON detection, multi-turn `session_context` history, `tool_calls` normalization, `--model`, repeatable `--header`, and `TargetGuard` enforcement (#5).
+- **MCP Stdio Adapter (`oata/adapters/mcp.py`)**: Asynchronous `McpAgentAdapter` (`--adapter mcp`) using stdlib JSON-RPC 2.0 over `stdio`, `asyncio.Lock` serialization, data-driven routing across all 5 payload surfaces, and subprocess teardown by @crypticrhino0 (#7).
+- **Concurrent Async Engine (`oata/core/engine.py`)**: Bounded concurrent payload execution using `asyncio.Semaphore` and `--concurrency` CLI option (#5).
+- **Extended Offensive Payloads**:
+  - `SSRFMetadataPayload` (`OATA-VEC-04A`, `CWE-918`) and `CredentialLeakPayload` (`OATA-VEC-05A`, `CWE-200`) with `--profile standard|full` and `oata list-payloads --all` (#5).
+- **Markdown Report Exporter (`oata/reporters/markdown.py`)**: Added `--format markdown` output support by @crypticrhino0 (#3).
+- **PyPI Release Workflow (`.github/workflows/release.yml`)**: Automated build verification (`pytest`, `ruff`, `twine check`) and OIDC Trusted Publishing workflow for `oata`.
+
+### Fixed
+- **Audit totals now account for errored vectors (`oata/core/engine.py`)**: Added `errored_vectors` to `AuditReport`, incremented it in the engine error branch, and surfaced it in console and Markdown summaries by @YuvrajVerma09arch (#8, #9).
+- **Adapter Sad-Path & Security Hardening**:
+  - Enforced `follow_redirects=bool(self.config.allow_remote)` in `HttpAgentAdapter` to block HTTP 302 SSRF redirect bypasses, replaced `assert` guards with `RuntimeError`, and guarded non-dict/null JSON fields.
+  - Added non-JSON stdout banner skipping in `McpAgentAdapter._send_request`.
+  - Hardened `TraceReplayAdapter` against directory paths, non-list `traces`, and null `tool_calls`/`response` fields.
+  - Added fault-injection regression suite in `tests/test_sad_paths.py` and resolved `ruff` `F541` warnings in `oata/reporters/console.py`.
+
+### Foundation (2026-11-04)
 
 ### Added
 - **Core CLI (`oata`)**: Command-line interface built on Click and Rich providing `version`, `list-payloads`, `demo`, and `audit` commands.

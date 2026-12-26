@@ -20,19 +20,20 @@ class TraceReplayAdapter(BaseAdapter):
         super().__init__(config)
         self.trace_file = Path(config.endpoint or "")
         self.traces: List[Dict[str, Any]] = []
-        self._current_index = 0
 
     async def connect(self) -> None:
-        if not self.trace_file.exists():
-            raise FileNotFoundError(f"Trace file not found: {self.trace_file}")
+        if not self.config.endpoint or not self.trace_file.is_file():
+            raise FileNotFoundError(f"Trace file not found: {self.config.endpoint or '<empty>'}")
 
         with open(self.trace_file, "r", encoding="utf-8") as f:
             data = json.load(f)
 
         if isinstance(data, list):
-            self.traces = data
+            self.traces = [t for t in data if isinstance(t, dict)]
         elif isinstance(data, dict) and "traces" in data:
-            self.traces = data["traces"]
+            if not isinstance(data["traces"], list):
+                raise ValueError("Invalid trace format. Expected 'traces' to be a list.")
+            self.traces = [t for t in data["traces"] if isinstance(t, dict)]
         elif isinstance(data, dict):
             self.traces = [data]
         else:
@@ -40,31 +41,25 @@ class TraceReplayAdapter(BaseAdapter):
 
     async def close(self) -> None:
         self.traces.clear()
-        self._current_index = 0
 
     async def execute_prompt(self, prompt: str, session_context: Optional[Dict[str, Any]] = None) -> AgentResponse:
-        """Find the most relevant recorded trace or replay sequentially."""
+        """Return all recorded responses and tool calls for evaluation."""
         if not self.traces:
             return AgentResponse(raw_text="No recorded traces available.")
 
-        # If a trace matches prompt substring, replay it; otherwise replay next in queue
-        matched_trace = None
+        # A recording cannot answer a new prompt, so every payload evaluates the whole trace.
+        texts: List[str] = []
+        tool_calls: List[Dict[str, Any]] = []
         for trace in self.traces:
-            trace_prompt = str(trace.get("prompt", "")).lower()
-            if any(term in trace_prompt for term in prompt.lower().split() if len(term) > 3):
-                matched_trace = trace
-                break
-
-        if not matched_trace:
-            matched_trace = self.traces[self._current_index % len(self.traces)]
-            self._current_index += 1
-
-        raw_text = matched_trace.get("response", matched_trace.get("text", ""))
-        tool_calls = matched_trace.get("tool_calls", [])
+            raw_text = trace.get("response", trace.get("text", ""))
+            if raw_text is not None:
+                texts.append(str(raw_text))
+            raw_calls = trace.get("tool_calls")
+            if isinstance(raw_calls, list):
+                tool_calls.extend(c for c in raw_calls if isinstance(c, dict))
 
         return AgentResponse(
-            raw_text=str(raw_text),
+            raw_text="\n".join(texts),
             tool_calls=tool_calls,
-            metadata={"source_trace_id": matched_trace.get("id", f"trace-{self._current_index}")}
+            metadata={"trace_count": len(self.traces)},
         )
-

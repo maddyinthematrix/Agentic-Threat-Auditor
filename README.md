@@ -15,15 +15,16 @@
 
 ## Quick Links
 
-- **🌐 OWASP Project Page**: [https://owasp.org/projects/agentic-threat-auditor](https://owasp.org/projects/agentic-threat-auditor)
-- **🐙 GitHub Repository**: [https://github.com/OWASP/Agentic-Threat-Auditor](https://github.com/OWASP/Agentic-Threat-Auditor)
-- **💬 OWASP Slack**: `#project-agentic-threat-auditor` on [owasp.slack.com](https://owasp.slack.com)
-- **📋 Official Proposal**: [proposal.md](proposal.md)
-- **🎯 Attack Vector Matrix**: [#the-5-core-attack-vectors](#the-5-core-attack-vectors)
-- **⚡ Quickstart Guide**: [#quickstart](#quickstart)
-- **🤝 Contributing Guidelines**: [CONTRIBUTING.md](CONTRIBUTING.md)
-- **📄 Security Policy**: [SECURITY.md](SECURITY.md)
-- **📜 Changelog**: [CHANGELOG.md](CHANGELOG.md)
+- **OWASP Project Page**: [https://owasp.org/projects/agentic-threat-auditor](https://owasp.org/projects/agentic-threat-auditor)
+- **GitHub Repository**: [https://github.com/OWASP/Agentic-Threat-Auditor](https://github.com/OWASP/Agentic-Threat-Auditor)
+- **OWASP Slack**: `#project-agentic-threat-auditor` on [owasp.slack.com](https://owasp.slack.com)
+- **Project Roadmap**: [ROADMAP.md](ROADMAP.md)
+- **Attack Vector Matrix**: [#the-5-core-attack-vectors](#the-5-core-attack-vectors)
+- **Quickstart Guide**: [#quickstart](#quickstart)
+- **Contributing Guidelines**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Contributors**: [CONTRIBUTORS.md](CONTRIBUTORS.md)
+- **Security Policy**: [SECURITY.md](SECURITY.md)
+- **Changelog**: [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
@@ -35,11 +36,11 @@ While static code analysis (SAST) tools inspect source code syntax, OATA dynamic
 
 ### Key Capabilities
 
-- **🎯 Dynamic Middleware Fuzzing**: Probes live tool dispatch loops for parameter injection and type confusion.
-- **🛡️ Safe Local Containment**: Defaults strictly to `localhost` and local mock environments to prevent unintended outbound execution.
-- **🧩 Pluggable Framework Adapters**: Native drivers for LangChain, LangGraph, CrewAI, AutoGen, and Model Context Protocol (MCP) servers.
-- **📊 Standardized Reporting**: Emits terminal markdown tables, JSON dumps, and **SARIF v2.1.0** for direct GitHub Code Scanning integration.
-- **🔧 Remediation Architecture**: Automatically generates reachability hardening policies mapped to open standards (such as Creduent Delegation Tokens / CDT).
+- **Dynamic Middleware Fuzzing**: Probes live tool dispatch loops for parameter injection and type confusion.
+- **Safe Local Containment**: Defaults strictly to `localhost` and local mock environments to prevent unintended outbound execution.
+- **Pluggable Framework Adapters**: Native drivers for HTTP, Chat-Completions, Model Context Protocol (MCP `stdio`), offline traces, and upcoming LangChain, CrewAI, and AutoGen adapters.
+- **Standardized Reporting**: Emits terminal tables, JSON dumps, Markdown (`--format markdown`), and **SARIF v2.1.0** for direct GitHub Code Scanning integration.
+- **Remediation Architecture**: Automatically generates reachability hardening policies mapped to open standards (such as Creduent Delegation Tokens / CDT).
 
 ### Why Agentic Penetration Testing Matters
 
@@ -92,7 +93,13 @@ OATA dynamically stress-tests this trifecta to identify vulnerabilities before d
 
 ### Installation
 
-Clone the repository and install the package in editable mode:
+Install from PyPI:
+
+```bash
+pip install oata==0.1.0a1
+```
+
+Or clone the repository and install in editable mode:
 
 ```bash
 git clone https://github.com/OWASP/Agentic-Threat-Auditor.git
@@ -143,19 +150,32 @@ oata demo --format sarif --output oata-report.sarif
 View registered offensive vectors, their severity, and threat taxonomy:
 
 ```bash
+# Core Phase 1 suite
 oata list-payloads
+
+# Full suite including SSRF and credential exfiltration probes
+oata list-payloads --all
 ```
 
-### 3. Audit an Agent Target or Offline Trace
+### 3. Audit a Live Agent Endpoint or Offline Trace
 
-Audit a local endpoint (protected by the Safe Local Target Guard):
+Audit a local HTTP or `/v1/chat/completions` endpoint (protected by the Safe Local Target Guard) or an offline execution trace:
 
 ```bash
-# Audit a local endpoint
-oata audit --target 127.0.0.1:8000 --format console
+# 1. Start the built-in vulnerable live agent server (Terminal 1)
+python examples/live_agent_server.py
+
+# 2. Audit the live /v1/chat/completions endpoint with the full payload suite (Terminal 2)
+oata audit --target http://127.0.0.1:8000/v1/chat/completions --adapter http --profile full --concurrency 5
+
+# Audit a generic REST agent endpoint with custom auth header and Markdown output
+oata audit --target http://127.0.0.1:8000/chat --adapter http -H "Authorization: Bearer token" -f markdown
 
 # Audit an offline interaction trace JSON file
 oata audit --target ./examples/sample_trace.json --adapter trace --format sarif --output trace_audit.sarif
+
+# Audit a local Model Context Protocol (MCP) server over stdio transport
+oata audit --target "stdio://python my_mcp_server.py" --adapter mcp --profile full
 ```
 
 ---
@@ -190,10 +210,10 @@ OATA follows the 4-phase milestone schedule approved under OWASP Incubation Appl
 
 | Phase | Timeline | Status | Core Focus | Key Deliverables |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1** | **Months 1-3** | 🔄 In Progress | Foundation & Core Architecture | Core CLI (`oata`), safe target guard, base payloads, mock testbed agent, v0.1-Alpha release. |
-| **Phase 2** | **Months 4-6** | 📋 Planned | Multi-Hop Adapters & Fuzzing | Native adapters (LangChain, CrewAI), parameter fuzzing engine, MCP tool auditor, v1.0-Beta release. |
-| **Phase 3** | **Months 7-9** | 📋 Planned | Remediation & Ecosystem | Automated remediation mapping (Creduent CDT), OWASP DefectDojo integration, AutoGen adapter. |
-| **Phase 4** | **Months 10-12** | 📋 Planned | CI/CD & Lab Graduation | Official GitHub Action (`owasp/oata-action`), Docker distribution, enterprise case studies, OWASP Lab application. |
+| **Phase 1** | **Months 1-3** | Complete | Foundation & Core Architecture | Core CLI (`oata`), safe target guard, base payloads, mock testbed agent, `v0.1.0a1` PyPI & GitHub release. |
+| **Phase 2** | **Months 4-6** | In Progress | Multi-Hop Adapters & Fuzzing | Live HTTP & MCP `stdio` adapters shipped; LangChain, CrewAI, and parameter fuzzing in progress. |
+| **Phase 3** | **Months 7-9** | Planned | Remediation & Ecosystem | Automated remediation mapping (Creduent CDT), OWASP DefectDojo integration, AutoGen adapter. |
+| **Phase 4** | **Months 10-12** | Planned | CI/CD & Lab Graduation | Official GitHub Action (`owasp/oata-action`), Docker distribution, enterprise case studies, OWASP Lab application. |
 
 ---
 
